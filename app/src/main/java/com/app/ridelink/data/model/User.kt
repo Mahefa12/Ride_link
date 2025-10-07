@@ -2,8 +2,10 @@ package com.app.ridelink.data.model
 
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import com.squareup.moshi.JsonClass
 
 @Entity(tableName = "users")
+@JsonClass(generateAdapter = true)
 data class User(
     @PrimaryKey
     val id: String,
@@ -16,6 +18,7 @@ data class User(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+@JsonClass(generateAdapter = true)
 data class UserPreferences(
     val notificationsEnabled: Boolean = true,
     val darkModeEnabled: Boolean = false,

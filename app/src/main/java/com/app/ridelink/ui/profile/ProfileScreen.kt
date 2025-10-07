@@ -44,11 +44,18 @@ fun ProfileScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val context = LocalContext.current
+    val snackbarHostState = remember { SnackbarHostState() }
     
+    // Handle error states with snackbar
     LaunchedEffect(uiState) {
-        when(uiState) { // inconsistent spacing
+        when (val currentState = uiState) {
             is ProfileUiState.Error -> {
-                //Handle error state
+                snackbarHostState.showSnackbar(
+                    message = currentState.message,
+                    actionLabel = "Retry",
+                    duration = SnackbarDuration.Long
+                )
+                viewModel.refreshProfile()
             }
             else -> {}
         }
@@ -61,11 +68,14 @@ fun ProfileScreen(
         uri?.let { viewModel.uploadProfilePhoto(it) }
     }
     
-    // Document picker launcher
+    // Document picker launcher with document type selection
     val documentPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        uri?.let { viewModel.uploadDocument(it) }
+        uri?.let { 
+            // For now, default to OTHER type - could be enhanced with type selection dialog
+            viewModel.uploadDocument(it, DocumentType.OTHER) 
+        }
     }
 
     Scaffold(
@@ -83,7 +93,8 @@ fun ProfileScreen(
                     }
                 }
             )
-        }
+        },
+        snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
         when (val state = uiState) {
             is ProfileUiState.Loading -> {
@@ -106,13 +117,19 @@ fun ProfileScreen(
                     Icon(
                         Icons.Default.Error,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(64.dp)
+                        modifier = Modifier.size(64.dp),
+                        tint = MaterialTheme.colorScheme.error
                     )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
+                        text = "Error loading profile",
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
                         text = state.message,
-                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
                         textAlign = TextAlign.Center
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -122,65 +139,16 @@ fun ProfileScreen(
                 }
             }
             is ProfileUiState.Success -> {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(paddingValues),
-                    contentPadding = PaddingValues(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    // Profile Header with Photo
-                    item {
-                        ProfileHeader(
-                            user = state.user,
-                            rating = state.rating,
-                            onPhotoClick = { photoPickerLauncher.launch("image/*") },
-                            isUploadingPhoto = state.isUploadingPhoto
-                        )
-                    }
-                    
-                    // Personal Information Section
-                    item {
-                        PersonalInfoSection(
-                            user = state.user,
-                            onEditField = { field, value -> viewModel.updateField(field, value) }
-                        )
-                    }
-                    
-                    // Rating and Reviews Section
-                    item {
-                        RatingSection(
-                            rating = state.rating,
-                            totalRides = state.totalRides,
-                            reviews = state.recentReviews
-                        )
-                    }
-                    
-                    // Documents Section
-                    item {
-                        DocumentsSection(
-                            documents = state.documents,
-                            onUploadDocument = { documentPickerLauncher.launch("*/*") },
-                            onDeleteDocument = { viewModel.deleteDocument(it) },
-                            isUploadingDocument = state.isUploadingDocument
-                        )
-                    }
-                    
-                    // Preferences Section
-                    item {
-                        PreferencesSection(
-                            preferences = state.preferences,
-                            onPreferenceChange = { key, value -> viewModel.updatePreference(key, value) }
-                        )
-                    }
-                    
-                    // Account Actions
-                    item {
-                        AccountActionsSection(
-                            onSignOut = { viewModel.signOut() }
-                        )
-                    }
-                }
+                ProfileContent(
+                    state = state,
+                    onPhotoClick = { photoPickerLauncher.launch("image/*") },
+                    onUploadDocument = { documentPickerLauncher.launch("*/*") },
+                    onDeleteDocument = viewModel::deleteDocument,
+                    onEditField = viewModel::updateField,
+                    onPreferenceChange = viewModel::updatePreference,
+                    onSignOut = viewModel::signOut,
+                    modifier = Modifier.padding(paddingValues)
+                )
             }
         }
     }
@@ -555,20 +523,24 @@ fun DocumentsSection(
                     onClick = onUploadDocument,
                     enabled = !isUploadingDocument
                 ) {
-                    if (isUploadingDocument) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isUploadingDocument) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.Add,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Upload")
                     }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Upload")
                 }
             }
             
@@ -815,4 +787,74 @@ fun EditFieldDialog(
             }
         }
     )
+}
+
+@Composable
+fun ProfileContent(
+    state: ProfileUiState.Success,
+    onPhotoClick: () -> Unit,
+    onUploadDocument: () -> Unit,
+    onDeleteDocument: (String) -> Unit,
+    onEditField: (String, String) -> Unit,
+    onPreferenceChange: (String, Boolean) -> Unit,
+    onSignOut: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Profile Header with Photo
+        item {
+            ProfileHeader(
+                user = state.user,
+                rating = state.rating,
+                onPhotoClick = onPhotoClick,
+                isUploadingPhoto = state.isUploadingPhoto
+            )
+        }
+        
+        // Personal Information Section
+        item {
+            PersonalInfoSection(
+                user = state.user,
+                onEditField = onEditField
+            )
+        }
+        
+        // Rating and Reviews Section
+        item {
+            RatingSection(
+                rating = state.rating,
+                totalRides = state.totalRides,
+                reviews = state.recentReviews
+            )
+        }
+        
+        // Documents Section
+        item {
+            DocumentsSection(
+                documents = state.documents,
+                onUploadDocument = onUploadDocument,
+                onDeleteDocument = onDeleteDocument,
+                isUploadingDocument = state.isUploadingDocument
+            )
+        }
+        
+        // Preferences Section
+        item {
+            PreferencesSection(
+                preferences = state.preferences,
+                onPreferenceChange = onPreferenceChange
+            )
+        }
+        
+        // Account Actions
+        item {
+            AccountActionsSection(
+                onSignOut = onSignOut
+            )
+        }
+    }
 }

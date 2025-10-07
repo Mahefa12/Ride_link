@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
 import androidx.room.Index
+import com.squareup.moshi.JsonClass
 
 @Entity(
     tableName = "messages",
@@ -28,6 +29,7 @@ import androidx.room.Index
         Index(value = ["timestamp"])
     ]
 )
+@JsonClass(generateAdapter = true)
 data class Message(
     @PrimaryKey
     val id: String,
@@ -54,6 +56,7 @@ enum class MessageType {
     RIDE_COMPLETED
 }
 
+@JsonClass(generateAdapter = true)
 data class MessageWithSender(
     val id: String,
     val conversationId: String,

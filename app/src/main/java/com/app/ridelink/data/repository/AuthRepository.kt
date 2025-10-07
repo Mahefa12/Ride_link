@@ -1,14 +1,17 @@
 package com.app.ridelink.data.repository
 
-import com.app.ridelink.data.dao.UserDao
+import com.app.ridelink.api.UserApi
+import com.app.ridelink.api.CreateUserRequest
+import com.app.ridelink.api.UpdateUserRequest
 import com.app.ridelink.data.model.User
 import com.app.ridelink.auth.GoogleSignInManager
 import com.google.android.gms.auth.api.signin.GoogleSignInAccount
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.GoogleAuthProvider
-import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.tasks.await
+import android.util.Log
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -21,23 +24,33 @@ sealed class AuthResult {
 @Singleton
 class AuthRepository @Inject constructor(
     private val firebaseAuth: FirebaseAuth,
-    private val firestore: FirebaseFirestore,
-    private val userDao: UserDao,
+    private val userApi: UserApi,
     private val googleSignInManager: GoogleSignInManager
 ) {
     fun getCurrentUser(): Flow<User?> {
         val currentUser = firebaseAuth.currentUser
         return if (currentUser != null) {
-            userDao.getUserById(currentUser.uid)
+            // Return a flow with the current user data
+            flowOf(null) // We'll need to implement this properly with the API
         } else {
-            kotlinx.coroutines.flow.flowOf(null)
+            flowOf(null)
         }
     }
 
     suspend fun getCurrentUserSync(): User? {
         val currentUser = firebaseAuth.currentUser
         return if (currentUser != null) {
-            userDao.getUserByIdSync(currentUser.uid)
+            try {
+                val response = userApi.getUserById(currentUser.uid)
+                if (response.isSuccessful && response.body()?.success == true) {
+                    response.body()?.data
+                } else {
+                    null
+                }
+            } catch (e: Exception) {
+                Log.e("RideLink", "AuthRepository: Error getting current user: ${e.message}", e)
+                null
+            }
         } else {
             null
         }
@@ -90,8 +103,8 @@ class AuthRepository @Inject constructor(
                     isEmailVerified = firebaseUser.isEmailVerified
                 )
 
-                userDao.insertUser(user)
-                saveUserToFirestore(user)
+                // Save user to REST API
+                saveUserToApi(user)
                 AuthResult.Success(user)
             } else {
                 AuthResult.Error("Authentication failed")
@@ -107,8 +120,7 @@ class AuthRepository @Inject constructor(
             val firebaseUser = result.user
 
             if (firebaseUser != null) {
-                val user = userDao.getUserByIdSync(firebaseUser.uid)
-                    ?: getUserFromFirestore(firebaseUser.uid)
+                val user = getUserFromApi(firebaseUser.uid)
                     ?: User(
                         id = firebaseUser.uid,
                         email = firebaseUser.email ?: email,
@@ -118,7 +130,6 @@ class AuthRepository @Inject constructor(
                         isEmailVerified = firebaseUser.isEmailVerified
                     )
                 
-                userDao.insertUser(user)
                 Result.success(user)
             } else {
                 Result.failure(Exception("Sign in failed"))
@@ -134,9 +145,8 @@ class AuthRepository @Inject constructor(
             val firebaseUser = result.user
 
             if (firebaseUser != null) {
-                val user = getUserFromFirestore(firebaseUser.uid)
+                val user = getUserFromApi(firebaseUser.uid)
                 if (user != null) {
-                    userDao.insertUser(user)
                     AuthResult.Success(user)
                 } else {
                     AuthResult.Error("User data not found")
@@ -164,8 +174,7 @@ class AuthRepository @Inject constructor(
                     isEmailVerified = firebaseUser.isEmailVerified
                 )
 
-                userDao.insertUser(user)
-                saveUserToFirestore(user)
+                saveUserToApi(user)
                 Result.success(user)
             } else {
                 Result.failure(Exception("Registration failed"))
@@ -190,8 +199,7 @@ class AuthRepository @Inject constructor(
                     isEmailVerified = firebaseUser.isEmailVerified
                 )
 
-                userDao.insertUser(user)
-                saveUserToFirestore(user)
+                saveUserToApi(user)
                 AuthResult.Success(user)
             } else {
                 AuthResult.Error("Registration failed")
@@ -203,40 +211,65 @@ class AuthRepository @Inject constructor(
 
     suspend fun signOut() {
         firebaseAuth.signOut()
-        val currentUser = firebaseAuth.currentUser
-        if (currentUser != null) {
-            userDao.deleteUserById(currentUser.uid)
-        }
+        // No need to delete user data from local database since we're using REST API
     }
 
-    private suspend fun saveUserToFirestore(user: User) {
+    private suspend fun saveUserToApi(user: User) {
         try {
-            firestore.collection("users")
-                .document(user.id)
-                .set(user)
-                .await()
+            val createRequest = CreateUserRequest(
+                id = user.id,
+                email = user.email,
+                displayName = user.displayName ?: "",
+                photoUrl = user.photoUrl,
+                phoneNumber = user.phoneNumber,
+                isEmailVerified = user.isEmailVerified
+            )
+            
+            val response = userApi.createUser(createRequest)
+            if (response.isSuccessful && response.body()?.success == true) {
+                Log.d("RideLink", "AuthRepository: User saved to API: ${user.id}")
+            } else {
+                Log.e("RideLink", "AuthRepository: Failed to save user to API: ${response.body()?.error}")
+            }
         } catch (e: Exception) {
+            Log.e("RideLink", "AuthRepository: Exception saving user to API: ${e.message}", e)
         }
     }
 
-    private suspend fun getUserFromFirestore(userId: String): User? {
+    private suspend fun getUserFromApi(userId: String): User? {
         return try {
-            val document = firestore.collection("users")
-                .document(userId)
-                .get()
-                .await()
-            document.toObject(User::class.java)
+            val response = userApi.getUserById(userId)
+            if (response.isSuccessful && response.body()?.success == true) {
+                response.body()?.data
+            } else {
+                null
+            }
         } catch (e: Exception) {
+            Log.e("RideLink", "AuthRepository: Exception getting user from API: ${e.message}", e)
             null
         }
     }
 
     suspend fun updateUserProfile(user: User): Result<Unit> {
         return try {
-            userDao.updateUser(user)
-            saveUserToFirestore(user)
-            Result.success(Unit)
+            val updateRequest = UpdateUserRequest(
+                displayName = user.displayName,
+                photoUrl = user.photoUrl,
+                phoneNumber = user.phoneNumber,
+                isEmailVerified = user.isEmailVerified
+            )
+            
+            val response = userApi.updateUser(user.id, updateRequest)
+            if (response.isSuccessful && response.body()?.success == true) {
+                Log.d("RideLink", "AuthRepository: User profile updated: ${user.id}")
+                Result.success(Unit)
+            } else {
+                val errorMessage = response.body()?.error ?: "Unknown error"
+                Log.e("RideLink", "AuthRepository: Failed to update user profile: $errorMessage")
+                Result.failure(Exception(errorMessage))
+            }
         } catch (e: Exception) {
+            Log.e("RideLink", "AuthRepository: Exception updating user profile: ${e.message}", e)
             Result.failure(e)
         }
     }
@@ -246,17 +279,27 @@ class AuthRepository @Inject constructor(
             val currentUser = firebaseAuth.currentUser
             if (currentUser != null) {
                 currentUser.updateEmail(newEmail).await()
-                val user = userDao.getUserByIdSync(currentUser.uid)
-                if (user != null) {
-                    val updatedUser = user.copy(email = newEmail, isEmailVerified = false)
-                    userDao.updateUser(updatedUser)
-                    saveUserToFirestore(updatedUser)
+                
+                // Update user in REST API
+                val updateRequest = UpdateUserRequest(
+                    email = newEmail,
+                    isEmailVerified = false
+                )
+                
+                val response = userApi.updateUser(currentUser.uid, updateRequest)
+                if (response.isSuccessful && response.body()?.success == true) {
+                    Log.d("RideLink", "AuthRepository: Email updated: ${currentUser.uid}")
+                    Result.success(Unit)
+                } else {
+                    val errorMessage = response.body()?.error ?: "Unknown error"
+                    Log.e("RideLink", "AuthRepository: Failed to update email: $errorMessage")
+                    Result.failure(Exception(errorMessage))
                 }
-                Result.success(Unit)
             } else {
                 Result.failure(Exception("No authenticated user"))
             }
         } catch (e: Exception) {
+            Log.e("RideLink", "AuthRepository: Exception updating email: ${e.message}", e)
             Result.failure(e)
         }
     }

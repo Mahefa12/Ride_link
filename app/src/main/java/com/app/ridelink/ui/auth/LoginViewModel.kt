@@ -72,6 +72,20 @@ class LoginViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.value = LoginUiState.Loading
             try {
+                // This is a placeholder for development/testing
+                _uiState.value = LoginUiState.Success("Bypass login successful!")
+            } catch (e: Exception) {
+                _uiState.value = LoginUiState.Error(
+                    e.message ?: "Bypass login failed"
+                )
+            }
+        }
+    }
+    
+    fun bypassLoginForPrototyping() {
+        viewModelScope.launch {
+            _uiState.value = LoginUiState.Loading
+            try {
                 authenticationManager.bypassLoginForPrototyping()
                 _uiState.value = LoginUiState.Success("Prototype login successful!")
             } catch (e: Exception) {
@@ -82,7 +96,9 @@ class LoginViewModel @Inject constructor(
         }
     }
     
-    fun isPrototypeModeEnabled(): Boolean = authenticationManager.isPrototypeModeEnabled()
+    fun isPrototypeModeEnabled(): Boolean {
+        return authenticationManager.isPrototypeModeEnabled()
+    }
     
     // TODO: Add remember me functionality
     // TODO: Add biometric authentication support

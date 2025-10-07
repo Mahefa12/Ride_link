@@ -4,6 +4,7 @@ import androidx.room.Entity
 import androidx.room.PrimaryKey
 import androidx.room.ForeignKey
 import androidx.room.Index
+import com.squareup.moshi.JsonClass
 
 @Entity(
     tableName = "rides",
@@ -22,6 +23,7 @@ import androidx.room.Index
         Index(value = ["destinationLatitude", "destinationLongitude"])
     ]
 )
+@JsonClass(generateAdapter = true)
 data class Ride(
     @PrimaryKey
     val id: String,
@@ -50,6 +52,7 @@ data class Ride(
 )
 
 // Data class for ride with driver information
+@JsonClass(generateAdapter = true)
 data class RideWithDriver(
     val ride: Ride,
     val driver: User,
@@ -63,6 +66,7 @@ enum class RecurringDay {
 }
 
 // Data class for ride search filters
+@JsonClass(generateAdapter = true)
 data class RideSearchFilters(
     val originAddress: String? = null,
     val destinationAddress: String? = null,

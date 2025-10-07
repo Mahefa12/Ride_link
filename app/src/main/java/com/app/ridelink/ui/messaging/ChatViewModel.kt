@@ -4,7 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.app.ridelink.data.model.*
 import com.app.ridelink.data.repository.MessagingRepository
-import com.app.ridelink.data.repository.MessagingResult
+
 import com.app.ridelink.auth.AuthenticationManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.*
@@ -24,7 +24,8 @@ data class ChatUiState(
 @HiltViewModel
 class ChatViewModel @Inject constructor(
     private val messagingRepository: MessagingRepository,
-    private val authenticationManager: AuthenticationManager
+    private val authenticationManager: AuthenticationManager,
+    private val userRepository: com.app.ridelink.data.repository.UserRepository
 ) : ViewModel() {
     
     private val _uiState = MutableStateFlow(ChatUiState())
@@ -56,27 +57,42 @@ class ChatViewModel @Inject constructor(
                 if (currentUserId != null) {
                     // Launch both flows concurrently
                     launch {
-                        // Load conversation details
-                        messagingRepository.getConversationDetails(conversationId, currentUserId)
-                            .collect { details ->
-                                Log.d("RideLink", "ChatViewModel: Loaded conversation details: $details")
-                                _uiState.value = _uiState.value.copy(
-                                    conversationDetails = details,
-                                    isLoading = false
-                                )
-                            }
+                        // Load conversation details - simplified approach
+                        // For now, we'll just set loading to false since we don't have getConversationDetails
+                        _uiState.value = _uiState.value.copy(
+                            conversationDetails = null,
+                            isLoading = false
+                        )
                     }
                     
                     launch {
                         // Load messages
-                        messagingRepository.getMessagesForConversation(conversationId)
-                            .collect { messages ->
-                                Log.d("RideLink", "ChatViewModel: Loaded ${messages.size} messages for conversation $conversationId")
-                                _uiState.value = _uiState.value.copy(
-                                    messages = messages,
-                                    isLoading = false
-                                )
-                            }
+                        val messages = messagingRepository.getMessagesForConversation(conversationId)
+                        Log.d("RideLink", "ChatViewModel: Loaded ${messages.size} messages for conversation $conversationId")
+                        
+                        // Convert Message to MessageWithSender by fetching sender info
+                        val messagesWithSender = messages.map { message ->
+                            val sender = userRepository.getUserById(message.senderId)
+                            MessageWithSender(
+                                id = message.id,
+                                conversationId = message.conversationId,
+                                senderId = message.senderId,
+                                receiverId = message.receiverId,
+                                content = message.content,
+                                messageType = message.messageType,
+                                timestamp = message.timestamp,
+                                isRead = message.isRead,
+                                isDelivered = message.isDelivered,
+                                rideId = message.rideId,
+                                senderName = sender?.displayName ?: "Unknown",
+                                senderPhotoUrl = sender?.photoUrl
+                            )
+                        }
+                        
+                        _uiState.value = _uiState.value.copy(
+                            messages = messagesWithSender,
+                            isLoading = false
+                        )
                     }
                     
                     // Mark messages as read
@@ -104,37 +120,43 @@ class ChatViewModel @Inject constructor(
     fun sendMessage(content: String) {
         val conversationId = currentConversationId ?: return
         val currentUserId = _uiState.value.currentUserId ?: return
-        val conversationDetails = _uiState.value.conversationDetails ?: return
         
         if (content.isBlank()) return
         
         _uiState.value = _uiState.value.copy(isSendingMessage = true)
         
         viewModelScope.launch {
-            val result = messagingRepository.sendMessage(
-                conversationId = conversationId,
-                senderId = currentUserId,
-                receiverId = conversationDetails.participant.id,
-                content = content.trim(),
-                messageType = MessageType.TEXT
-            )
-            
-            when (result) {
-                is MessagingResult.Success<*> -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSendingMessage = false,
-                        error = null
-                    )
-                }
-                is MessagingResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSendingMessage = false,
-                        error = result.message
-                    )
-                }
-                else -> {
-                    _uiState.value = _uiState.value.copy(isSendingMessage = false)
-                }
+            try {
+                val result = messagingRepository.sendMessage(
+                    conversationId = conversationId,
+                    senderId = currentUserId,
+                    content = content.trim(),
+                    messageType = MessageType.TEXT.name
+                )
+                
+                result.fold(
+                    onSuccess = {
+                        _uiState.value = _uiState.value.copy(
+                            isSendingMessage = false,
+                            error = null
+                        )
+                        // Reload messages to show the new message
+                        loadConversation(conversationId)
+                    },
+                    onFailure = { exception ->
+                        Log.e("RideLink", "ChatViewModel: Error sending message: ${exception.message}", exception)
+                        _uiState.value = _uiState.value.copy(
+                            isSendingMessage = false,
+                            error = exception.message ?: "Failed to send message"
+                        )
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("RideLink", "ChatViewModel: Unexpected error sending message: ${e.message}", e)
+                _uiState.value = _uiState.value.copy(
+                    isSendingMessage = false,
+                    error = e.message ?: "Failed to send message"
+                )
             }
         }
     }
@@ -145,36 +167,42 @@ class ChatViewModel @Inject constructor(
     fun sendLocationMessage(latitude: Double, longitude: Double) {
         val conversationId = currentConversationId ?: return
         val currentUserId = _uiState.value.currentUserId ?: return
-        val conversationDetails = _uiState.value.conversationDetails ?: return
         
         _uiState.value = _uiState.value.copy(isSendingMessage = true)
         
         viewModelScope.launch {
-            val locationContent = "Location: $latitude, $longitude"
-            val result = messagingRepository.sendMessage(
-                conversationId = conversationId,
-                senderId = currentUserId,
-                receiverId = conversationDetails.participant.id,
-                content = locationContent,
-                messageType = MessageType.LOCATION
-            )
-            
-            when (result) {
-                is MessagingResult.Success<*> -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSendingMessage = false,
-                        error = null
-                    )
-                }
-                is MessagingResult.Error -> {
-                    _uiState.value = _uiState.value.copy(
-                        isSendingMessage = false,
-                        error = result.message
-                    )
-                }
-                else -> {
-                    _uiState.value = _uiState.value.copy(isSendingMessage = false)
-                }
+            try {
+                val locationContent = "Location: $latitude, $longitude"
+                val result = messagingRepository.sendMessage(
+                    conversationId = conversationId,
+                    senderId = currentUserId,
+                    content = locationContent,
+                    messageType = MessageType.LOCATION.name
+                )
+                
+                result.fold(
+                    onSuccess = {
+                        _uiState.value = _uiState.value.copy(
+                            isSendingMessage = false,
+                            error = null
+                        )
+                        // Reload messages to show the new message
+                        loadConversation(conversationId)
+                    },
+                    onFailure = { exception ->
+                        Log.e("RideLink", "ChatViewModel: Error sending location: ${exception.message}", exception)
+                        _uiState.value = _uiState.value.copy(
+                            isSendingMessage = false,
+                            error = exception.message ?: "Failed to send location"
+                        )
+                    }
+                )
+            } catch (e: Exception) {
+                Log.e("RideLink", "ChatViewModel: Unexpected error sending location: ${e.message}", e)
+                _uiState.value = _uiState.value.copy(
+                    isSendingMessage = false,
+                    error = e.message ?: "Failed to send location"
+                )
             }
         }
     }
@@ -187,7 +215,7 @@ class ChatViewModel @Inject constructor(
         val currentUserId = _uiState.value.currentUserId ?: return
         
         viewModelScope.launch {
-            messagingRepository.markMessagesAsRead(conversationId, currentUserId)
+            messagingRepository.markConversationAsRead(conversationId)
         }
     }
     
@@ -207,27 +235,23 @@ class ChatViewModel @Inject constructor(
         _uiState.value = _uiState.value.copy(isLoading = true)
         
         viewModelScope.launch {
-            val result = messagingRepository.createOrGetConversation(
-                user1Id = currentUserId,
-                user2Id = otherUserId,
+            val result = messagingRepository.createConversation(
+                participant1Id = currentUserId,
+                participant2Id = otherUserId,
                 rideId = rideId
             )
             
-            when (result) {
-                is MessagingResult.Success<*> -> {
-                    val conversation = result.data as Conversation
+            result.fold(
+                onSuccess = { conversation ->
                     loadConversation(conversation.id)
-                }
-                is MessagingResult.Error -> {
+                },
+                onFailure = { exception ->
                     _uiState.value = _uiState.value.copy(
-                        error = result.message,
+                        error = exception.message ?: "Failed to create conversation",
                         isLoading = false
                     )
                 }
-                else -> {
-                    _uiState.value = _uiState.value.copy(isLoading = false)
-                }
-            }
+            )
         }
     }
     

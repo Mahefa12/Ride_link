@@ -5,8 +5,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.app.ridelink.data.repository.MessagingRepository
-import com.app.ridelink.data.repository.MessagingResult
 import com.app.ridelink.auth.AuthenticationManager
+import com.app.ridelink.data.model.MessageType
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -33,26 +33,29 @@ class MessagingIntegration @Inject constructor(
             return null // Can't create conversation with self or when not authenticated
         }
         
-        return when (val result = messagingRepository.createOrGetConversation(
-            user1Id = currentUser.id,
-            user2Id = rideOwnerId,
-            rideId = rideId
-        )) {
-            is MessagingResult.Success<*> -> {
-                val conversation = result.data as com.app.ridelink.data.model.Conversation
-                
-                // Send initial ride status message
-                messagingRepository.sendRideStatusMessage(
-                    conversationId = conversation.id,
-                    senderId = currentUser.id,
-                    receiverId = rideOwnerId,
-                    messageType = com.app.ridelink.data.model.MessageType.RIDE_REQUEST,
-                    rideId = rideId
-                )
-                
-                conversation.id
-            }
-            else -> null
+        return try {
+            val result = messagingRepository.createConversation(
+                participant1Id = currentUser.id,
+                participant2Id = rideOwnerId,
+                rideId = rideId,
+                title = "Ride Discussion"
+            )
+            
+            if (result.isSuccess) {
+                val conversation = result.getOrNull()
+                if (conversation != null) {
+                    // Send initial ride status message
+                    messagingRepository.sendMessage(
+                        conversationId = conversation.id,
+                        senderId = currentUser.id,
+                        content = RideMessagingHelper.StatusMessages.RIDE_REQUESTED,
+                        messageType = MessageType.RIDE_REQUEST.name
+                    )
+                    conversation.id
+                } else null
+            } else null
+        } catch (e: Exception) {
+            null
         }
     }
     
@@ -62,21 +65,31 @@ class MessagingIntegration @Inject constructor(
     suspend fun sendRideStatusUpdate(
         conversationId: String,
         receiverId: String,
-        messageType: com.app.ridelink.data.model.MessageType,
+        messageType: MessageType,
         rideId: String
     ): Boolean {
         val currentUser = authenticationManager.currentUser.value
         if (currentUser?.id == null) return false
         
-        return when (messagingRepository.sendRideStatusMessage(
-            conversationId = conversationId,
-            senderId = currentUser.id,
-            receiverId = receiverId,
-            messageType = messageType,
-            rideId = rideId
-        )) {
-            is MessagingResult.Success<*> -> true
-            else -> false
+        return try {
+            val statusMessage = when (messageType) {
+                MessageType.RIDE_ACCEPTED -> RideMessagingHelper.StatusMessages.RIDE_ACCEPTED
+                MessageType.RIDE_CANCELLED -> RideMessagingHelper.StatusMessages.RIDE_CANCELLED
+                MessageType.RIDE_STARTED -> RideMessagingHelper.StatusMessages.RIDE_STARTED
+                MessageType.RIDE_COMPLETED -> RideMessagingHelper.StatusMessages.RIDE_COMPLETED
+                MessageType.PICKUP_ARRIVED -> RideMessagingHelper.StatusMessages.PICKUP_ARRIVED
+                else -> "Ride status updated"
+            }
+            
+            val result = messagingRepository.sendMessage(
+                conversationId = conversationId,
+                senderId = currentUser.id,
+                content = statusMessage,
+                messageType = messageType.name
+            )
+            result.isSuccess
+        } catch (e: Exception) {
+            false
         }
     }
     
@@ -90,16 +103,19 @@ class MessagingIntegration @Inject constructor(
         val currentUser = authenticationManager.currentUser.value
         if (currentUser?.id == null) return null
         
-        return when (val result = messagingRepository.createOrGetConversation(
-            user1Id = currentUser.id,
-            user2Id = otherUserId,
-            rideId = rideId
-        )) {
-            is MessagingResult.Success<*> -> {
-                val conversation = result.data as com.app.ridelink.data.model.Conversation?
-                conversation?.id
-            }
-            else -> null
+        return try {
+            val result = messagingRepository.createConversation(
+                participant1Id = currentUser.id,
+                participant2Id = otherUserId,
+                rideId = rideId,
+                title = "Ride Discussion"
+            )
+            
+            if (result.isSuccess) {
+                result.getOrNull()?.id
+            } else null
+        } catch (e: Exception) {
+            null
         }
     }
 }

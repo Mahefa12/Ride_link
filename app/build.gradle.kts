@@ -75,6 +75,7 @@ dependencies {
     // Retrofit + Moshi
     implementation(libs.retrofit)
     implementation(libs.retrofit.moshi)
+    implementation("com.squareup.moshi:moshi-kotlin:1.15.0")
 
     // OkHttp
     implementation(libs.okhttp)

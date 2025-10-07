@@ -4,6 +4,10 @@ import android.content.Context
 import androidx.room.Room
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
+import com.app.ridelink.api.MessageApi
+import com.app.ridelink.api.ConversationApi
+import com.app.ridelink.api.RideApi
+import com.app.ridelink.api.UserApi
 import com.app.ridelink.auth.AuthenticationManager
 import com.app.ridelink.auth.GoogleSignInManager
 import com.app.ridelink.data.dao.UserDao
@@ -172,11 +176,10 @@ object DatabaseModule {
     @Singleton
     fun provideAuthRepository(
         firebaseAuth: FirebaseAuth,
-        firestore: FirebaseFirestore,
-        userDao: UserDao,
+        userApi: UserApi,
         googleSignInManager: GoogleSignInManager
     ): AuthRepository {
-        return AuthRepository(firebaseAuth, firestore, userDao, googleSignInManager)
+        return AuthRepository(firebaseAuth, userApi, googleSignInManager)
     }
 
     @Provides
@@ -196,11 +199,10 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideMessagingRepository(
-        messageDao: MessageDao,
-        conversationDao: ConversationDao,
-        userDao: UserDao
+        messageApi: MessageApi,
+        conversationApi: ConversationApi
     ): MessagingRepository {
-        return MessagingRepository(messageDao, conversationDao, userDao)
+        return MessagingRepository(messageApi, conversationApi)
     }
 
     @Provides
@@ -212,10 +214,9 @@ object DatabaseModule {
     @Provides
     @Singleton
     fun provideRideRepository(
-        rideDao: RideDao,
-        userDao: UserDao
+        rideApi: RideApi
     ): RideRepository {
-        return RideRepository(rideDao, userDao)
+        return RideRepository(rideApi)
     }
     
     @Provides
